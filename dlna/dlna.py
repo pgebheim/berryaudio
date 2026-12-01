@@ -51,6 +51,12 @@ class MpdClient:
         self._sock.settimeout(None)
 
     def close(self):
+        # shutdown() first: it wakes a reader blocked in recv on another
+        # thread — closing the buffered file without it deadlocks on the
+        # reader's internal lock.
+        if self._sock is not None:
+            with contextlib.suppress(OSError):
+                self._sock.shutdown(socket.SHUT_RDWR)
         for closer in (self._file, self._sock):
             try:
                 if closer is not None:
@@ -262,10 +268,12 @@ class DlnaExtension(SourceActor):
                 self._elapsed_timer_count = int(float(status["elapsed"]))
 
         if state == "play":
+            if self._mpd_state != "play":
+                # Select the source first so the metadata push below is
+                # not dropped by the _source_active guard.
+                self._on_play_started()
             song = mpd.command("currentsong")
             self._apply_song(song, status)
-            if self._mpd_state != "play":
-                self._on_play_started()
             self._resume_timer()
             if self._source_active:
                 self._core._request(
@@ -283,12 +291,13 @@ class DlnaExtension(SourceActor):
                 )
         elif state == "stop":
             self._pause_timer()
-            if self._mpd_state not in (None, "stop"):
-                self._on_play_stopped()
+            # Push STOPPED while still the active source, then restore.
             if self._source_active:
                 self._core._request(
                     "playback.set_state", state=PlaybackState.STOPPED
                 )
+            if self._mpd_state not in (None, "stop"):
+                self._on_play_stopped()
 
         self._mpd_state = state
 
