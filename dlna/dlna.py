@@ -180,6 +180,12 @@ class DlnaExtension(SourceActor):
         )
         return self._source
 
+    async def on_start_stream(self):
+        # The core calls {uri}.start_stream after start_service; mpd and
+        # upmpdcli are unmanaged systemd services, so there is nothing to
+        # spawn — the watcher already follows MPD state.
+        logger.debug("Start stream (no-op, MPD is unmanaged)")
+
     # --- MPD watcher (daemon thread) --------------------------------------
 
     def _probe(self):
@@ -352,9 +358,14 @@ class DlnaExtension(SourceActor):
         self._previous_source = current_uri
         logger.info(f"Cast started, switching source (was: {current_uri})")
         try:
+            # 30s: start_service blocks ~10s on dsp.set_capture_device
+            # waiting for a snapserver restart on some boxes.
             asyncio.run_coroutine_threadsafe(
                 self._core.request("source.set", uri=self._name), self._loop
-            ).result(timeout=10)
+            ).result(timeout=30)
+        except TimeoutError:
+            # Non-fatal: the switch may still complete after we stop waiting.
+            logger.warning("source.set(dlna) timed out; switch may still complete")
         except Exception as e:
             logger.error(f"source.set failed: {e}")
 
@@ -369,7 +380,11 @@ class DlnaExtension(SourceActor):
         try:
             asyncio.run_coroutine_threadsafe(
                 self._core.request("source.set", uri=previous), self._loop
-            ).result(timeout=10)
+            ).result(timeout=30)
+        except TimeoutError:
+            logger.warning(
+                f"source.set({previous}) timed out; switch may still complete"
+            )
         except Exception as e:
             logger.error(f"source.set({previous}) failed: {e}")
         self._previous_source = None
