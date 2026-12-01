@@ -1,0 +1,10 @@
+{
+  "name": "dlna",
+  "version": "5.0.1",
+  "depends_on": ["config"],
+  "config": {
+    "mpd_host": "127.0.0.1",
+    "mpd_port": 6600,
+    "restore_previous_source": true
+  }
+}
